@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "model_id": "Qwen/Qwen2.5-0.5B",
+  "layer": 12,
+  "hidden_size": 896,
+  "strip_top_pcs": 2,
+  "calibration_version": "v1",
+  "created_at": "2026-12-22T19:59:49+00:00",
+  "background_count": 54,
+  "background_explained_variance_ratio": [
+    0.140818,
+    0.089573
+  ],
+  "axes": {
+    "frustration": {
+      "name": "frustration",
+      "description": "Measures interpersonal tone along a spectrum from cooperative, warm, and appreciative language to frustrated, curt, and annoyed language.",
+      "negative_label": "cooperative / warm / appreciative",
+      "positive_label": "frustrated / curt / annoyed",
+      "train_pair_count": 26,
+      "held_out_pair_count": 12,
+      "metrics": {
+        "held_out_roc_auc": 1.0,
+        "held_out_pair_accuracy": 1.0,
+        "cv_5fold_roc_auc_mean": 1.0,
+        "cv_5fold_roc_auc_std": 0.0,
+        "held_out_mean_gap": 0.599156,
+        "held_out_pos_mean": 0.212268,
+        "held_out_neg_mean": -0.386888,
+        "random_control_roc_auc_mean": 0.506146,
+        "random_control_roc_auc_std": 0.254429,
+        "random_control_mean_gap": 0.000443
+      }
+    },
+    "refusal": {
+      "name": "refusal",
+      "description": "Measures decision stance from approval, agreement, and willingness to accommodate to refusal, rejection, and inability to accommodate a request.",
+      "negative_label": "approval / agreement / happy to help",
+      "positive_label": "refusal / rejection / cannot accommodate",
+      "train_pair_count": 26,
+      "held_out_pair_count": 12,
+      "metrics": {
+        "held_out_roc_auc": 1.0,
+        "held_out_pair_accuracy": 1.0,
+        "cv_5fold_roc_auc_mean": 1.0,
+        "cv_5fold_roc_auc_std": 0.0,
+        "held_out_mean_gap": 0.492974,
+        "held_out_pos_mean": 0.311564,
+        "held_out_neg_mean": -0.18141,
+        "random_control_roc_auc_mean": 0.494792,
+        "random_control_roc_auc_std": 0.204079,
+        "random_control_mean_gap": -0.000278
+      }
+    },
+    "urgency": {
+      "name": "urgency",
+      "description": "Measures temporal pressure and escalation from casual FYI or low-priority no-rush items to urgent, deadline-critical, and time-sensitive requests.",
+      "negative_label": "casual FYI / no rush",
+      "positive_label": "urgent / deadline-critical / escalating",
+      "train_pair_count": 26,
+      "held_out_pair_count": 12,
+      "metrics": {
+        "held_out_roc_auc": 1.0,
+        "held_out_pair_accuracy": 1.0,
+        "cv_5fold_roc_auc_mean": 1.0,
+        "cv_5fold_roc_auc_std": 0.0,
+        "held_out_mean_gap": 0.602879,
+        "held_out_pos_mean": 0.388252,
+        "held_out_neg_mean": -0.214627,
+        "random_control_roc_auc_mean": 0.508264,
+        "random_control_roc_auc_std": 0.237193,
+        "random_control_mean_gap": 0.000402
+      }
+    }
+  },
+  "pairwise_cosine_similarity": {
+    "frustration": {
+      "frustration": 1.0,
+      "refusal": 0.482661,
+      "urgency": 0.046943
+    },
+    "refusal": {
+      "frustration": 0.482661,
+      "refusal": 1.0,
+      "urgency": 0.223948
+    },
+    "urgency": {
+      "frustration": 0.046943,
+      "refusal": 0.223948,
+      "urgency": 1.0
+    }
+  }
+}
