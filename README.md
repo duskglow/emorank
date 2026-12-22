@@ -4,8 +4,8 @@
 
 Instead of prompting a generative LLM or relying on pooled embedding cosine similarity, EmoRank:
 
-1. Registers a single PyTorch forward hook on a middle transformer layer (`L // 2`, default layer `12` on `Qwen/Qwen2.5-0.5B`) under `torch.inference_mode()`.
-2. Extracts the last non-padding token hidden state $h \in \mathbb{R}^D$ for each sentence/paragraph chunk (with right-padding so batched outputs match single-item outputs deterministically).
+1. Registers a single PyTorch forward hook on a middle transformer layer (`L // 2`, default layer `12` on `Qwen/Qwen2.5-0.5B`) under `torch.inference_mode()`, prunes upper layers above `L // 2` at startup, and **early-exits immediately after layer `L // 2`** (skipping upper layers, final norm, and the `lm_head` projection).
+2. Extracts the last non-padding token hidden state $h \in \mathbb{R}^D$ for each sentence/paragraph chunk using right-padding and **length-sorted micro-batching** (minimizing padding overhead while remaining bit-identical to single-item inference).
 3. Applies a **neutral-background preprocessor** fitted strictly on tonally neutral sentences (`config/background_neutral.json`):
    $$h_{\text{norm}} = \frac{(I - P^\top P)(h - \mu_{\text{bg}})}{\|(I - P^\top P)(h - \mu_{\text{bg}})\|_2}$$
    where $\mu_{\text{bg}}$ is the neutral background mean and $P \in \mathbb{R}^{K \times D}$ holds the top-$K$ neutral background principal components (`strip_top_pcs=2` by default). Fitting PCA strictly on neutral text ensures tonal axis variance is never swallowed by PCA.
@@ -21,11 +21,11 @@ The repository ships with a pre-calibrated v1 bundle (`artifacts/emorank_qwen2.5
 
 | Axis | Negative Polarity (`-`) ↔ Positive Polarity (`+`) | Held-Out ROC-AUC | 5-Fold CV AUC | Held-Out Gap (`+` − `-`) | Random Unit Control AUC |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `frustration` | cooperative / warm / appreciative ↔ frustrated / curt / annoyed | **1.0000** | 1.0000 ± 0.0000 | +0.5992 | 0.5061 ± 0.2544 |
-| `refusal` | approval / agreement / happy to help ↔ refusal / rejection / cannot accommodate | **1.0000** | 1.0000 ± 0.0000 | +0.4930 | 0.4948 ± 0.2041 |
-| `urgency` | casual FYI / no rush ↔ urgent / deadline-critical / escalating | **1.0000** | 1.0000 ± 0.0000 | +0.6029 | 0.5083 ± 0.2372 |
+| `frustration` | cooperative / warm / appreciative ↔ frustrated / curt / annoyed | **1.0000** | 1.0000 ± 0.0000 | +0.5994 | 0.5061 ± 0.2544 |
+| `refusal` | approval / agreement / happy to help ↔ refusal / rejection / cannot accommodate | **1.0000** | 1.0000 ± 0.0000 | +0.4935 | 0.4948 ± 0.2041 |
+| `urgency` | casual FYI / no rush ↔ urgent / deadline-critical / escalating | **1.0000** | 1.0000 ± 0.0000 | +0.6009 | 0.5083 ± 0.2372 |
 
-**Pairwise Axis Cosine Similarity:** `frustration ↔ urgency = +0.0469`, `refusal ↔ urgency = +0.2239`, `frustration ↔ refusal = +0.4827`.
+**Pairwise Axis Cosine Similarity:** `frustration ↔ urgency = +0.0453`, `refusal ↔ urgency = +0.2282`, `frustration ↔ refusal = +0.4828`.
 
 ---
 
@@ -117,30 +117,35 @@ curl -s -X POST http://127.0.0.1:8000/score \
   }' | jq
 ```
 
-### 5. Strip quoted email replies (`strip_quotes: true`)
+### 5. Strip quoted email replies & signatures (`strip_quotes: true`)
+
+Strips `>` quoted blocks, `On ... wrote:` attributions, forwarded headers, RFC 3676 `-- ` / `___` signature blocks, and mobile footers (`Sent from my iPhone`, `Get Outlook for iOS`). Bare greetings/sign-offs (`Hi Jordan,`, `Best, Morgan`, `Kind regards, Leasing Office`) are automatically filtered when substantive chunks exist (falling back to all chunks for tiny messages like `"Thanks!"`).
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/score \
   -H "Content-Type: application/json" \
   -d '{
-    "text": "Thanks so much for sending this over!\n\nOn Mon, Dec 21, 2026 Bob wrote:\n> This is completely broken! Fix it immediately!",
+    "text": "Hi Jordan,\n\nThanks so much for sending this over!\n\n-- \nSent from my iPhone\n\nOn Mon, Dec 21, 2026 Bob wrote:\n> This is completely broken! Fix it immediately!",
     "strip_quotes": true
   }' | jq
 ```
 
 ### 6. Batch score multiple documents (`POST /score/batch`)
 
-Flattens all chunks across all items into a single batched forward pass for high throughput:
+Flattens all chunks across all items into a single length-sorted batched forward pass for high throughput. Pass `"allow_empty": true` in worker pipelines so quote-only or image-only emails return `{ "chunk_count": 0, "scores": {} }` instead of failing the batch with HTTP 422:
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/score/batch \
   -H "Content-Type: application/json" \
   -d '{
     "axes": ["frustration", "urgency", "refusal"],
+    "strip_quotes": true,
+    "allow_empty": true,
     "items": [
       { "id": "msg-1", "text": "Thanks so much! Happy to approve your request—no rush." },
       { "id": "msg-2", "text": "CRITICAL P0: Production logins are failing and need immediate attention." },
-      { "id": "msg-3", "text": "Unfortunately we cannot accommodate that exception under current policy." }
+      { "id": "msg-3", "text": "Unfortunately we cannot accommodate that exception under current policy." },
+      { "id": "msg-4", "text": "> Quote-only reply\n-- \nSent from my iPhone" }
     ]
   }' | jq
 ```
@@ -266,6 +271,7 @@ pytest -v
 | `EMORANK_DTYPE` | `float32` | Model dtype (`float32`, `float16`, `bfloat16`, `auto`) |
 | `EMORANK_BATCH_SIZE` | `16` | Tokenization & inference batch size |
 | `EMORANK_MAX_LENGTH` | `512` | Max tokens per chunk |
+| `EMORANK_MAX_CHUNKS_PER_ITEM` | `64` | Per-document chunk cap (`0` disables cap) |
 | `EMORANK_LOCAL_FILES_ONLY` | `false` | Require local cache only (`true`/`1` disables Hub network calls) |
 
 ## License

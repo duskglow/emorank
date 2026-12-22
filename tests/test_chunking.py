@@ -66,3 +66,44 @@ def test_strip_quotes_only_content_returns_empty() -> None:
     email = "> Only quoted lines here.\n>> Nothing new."
     assert strip_email_quotes(email) == ""
     assert split_into_chunks(email, strip_quotes=True) == []
+
+
+def test_strip_signatures_and_mobile_footers() -> None:
+    email_rfc = (
+        "Please find the revised invoice attached for your review.\n\n"
+        "-- \n"
+        "Sent from my iPhone\n"
+        "Alex Rivera | Account Manager"
+    )
+    assert strip_email_quotes(email_rfc) == "Please find the revised invoice attached for your review."
+
+    email_rule = (
+        "The release build passed all checks overnight.\n"
+        "_____\n"
+        "Confidentiality notice: This email is intended only for the recipient."
+    )
+    assert strip_email_quotes(email_rule) == "The release build passed all checks overnight."
+
+    email_mobile_only = "Sent from my iPhone"
+    assert strip_email_quotes(email_mobile_only) == ""
+
+    email_outlook = "I will follow up with the vendor tomorrow morning.\n\nGet Outlook for iOS"
+    assert strip_email_quotes(email_outlook) == "I will follow up with the vendor tomorrow morning."
+
+
+def test_filter_bare_greetings_and_signoffs_with_tiny_email_fallback() -> None:
+    email = (
+        "Hi Jordan,\n\n"
+        "The updated lease renewal paperwork is ready for your signature.\n\n"
+        "Best,\n"
+        "Morgan\n\n"
+        "Kind regards,\n"
+        "Leasing Office"
+    )
+    chunks = split_into_chunks(email)
+    assert chunks == ["The updated lease renewal paperwork is ready for your signature."]
+
+    # Tiny emails with no >=4-word chunks fall back cleanly to all chunks
+    assert split_into_chunks("Thanks!") == ["Thanks!"]
+    assert split_into_chunks("Approved.") == ["Approved."]
+    assert split_into_chunks("Hi Jordan,\n\nThanks!") == ["Hi Jordan,", "Thanks!"]

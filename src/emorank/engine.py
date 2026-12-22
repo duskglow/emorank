@@ -23,6 +23,8 @@ from emorank.types import (
     ScoreResponse,
 )
 
+DEFAULT_MAX_CHUNKS_PER_ITEM = 64
+
 
 class UnknownAxisError(ValueError):
     """Raised when a caller requests one or more axes not present in the loaded bundle."""
@@ -35,14 +37,25 @@ class EmptyInputError(ValueError):
 class EmoRankEngine:
     """Deterministic Directional Axis Projection scoring engine."""
 
-    def __init__(self, bundle: CalibrationBundle, extractor: HiddenStateExtractor) -> None:
+    def __init__(
+        self,
+        bundle: CalibrationBundle,
+        extractor: HiddenStateExtractor,
+        max_chunks_per_item: int | None = DEFAULT_MAX_CHUNKS_PER_ITEM,
+    ) -> None:
         if bundle.hidden_size != extractor.hidden_size:
             raise ValueError(
                 f"Bundle hidden_size ({bundle.hidden_size}) does not match extractor "
                 f"hidden_size ({extractor.hidden_size})."
             )
+        if max_chunks_per_item is not None and max_chunks_per_item < 0:
+            raise ValueError(f"max_chunks_per_item must be >= 0 or None; got {max_chunks_per_item}.")
         self.bundle = bundle
         self.extractor = extractor
+        # 0 or None disables the per-item chunk cap
+        self.max_chunks_per_item: int | None = (
+            None if not max_chunks_per_item else int(max_chunks_per_item)
+        )
 
     def _resolve_axes(self, requested: list[str] | None) -> list[str]:
         available = sorted(self.bundle.axis_vectors.keys())
@@ -66,17 +79,20 @@ class EmoRankEngine:
                 ordered.append(name)
         return ordered
 
-    @staticmethod
     def _resolve_chunks(
+        self,
         text: str | None,
         chunks: list[str] | None,
         strip_quotes: bool,
+        allow_empty: bool = False,
     ) -> list[str]:
         if chunks is not None:
             resolved = [c.strip() for c in chunks if c.strip()]
         else:
             resolved = split_into_chunks(text or "", strip_quotes=strip_quotes)
-        if not resolved:
+        if self.max_chunks_per_item is not None and len(resolved) > self.max_chunks_per_item:
+            resolved = resolved[: self.max_chunks_per_item]
+        if not resolved and not allow_empty:
             raise EmptyInputError(
                 "No scoreable text chunks remained after preprocessing/quote stripping."
             )
@@ -119,7 +135,25 @@ class EmoRankEngine:
 
     def score(self, request: ScoreRequest) -> ScoreResponse:
         axis_names = self._resolve_axes(request.axes)
-        chunks = self._resolve_chunks(request.text, request.chunks, request.strip_quotes)
+        chunks = self._resolve_chunks(
+            request.text,
+            request.chunks,
+            request.strip_quotes,
+            allow_empty=request.allow_empty,
+        )
+
+        if not chunks:
+            return ScoreResponse(
+                model=self.bundle.model_id,
+                layer=self.bundle.layer,
+                calibration_version=self.bundle.calibration_version,
+                chunk_count=0,
+                scores={},
+                chunks=[] if request.include_chunk_scores else None,
+                chunk_scores=(
+                    {name: [] for name in axis_names} if request.include_chunk_scores else None
+                ),
+            )
 
         raw_states = self.extractor.extract(chunks)
         preprocessed = apply_background_preprocessor(
@@ -156,7 +190,12 @@ class EmoRankEngine:
         for idx, item in enumerate(request.items):
             strip = request.strip_quotes if item.strip_quotes is None else item.strip_quotes
             try:
-                chunks = self._resolve_chunks(item.text, item.chunks, strip)
+                chunks = self._resolve_chunks(
+                    item.text,
+                    item.chunks,
+                    strip,
+                    allow_empty=request.allow_empty,
+                )
             except EmptyInputError as exc:
                 label = item.id if item.id is not None else f"index {idx}"
                 raise EmptyInputError(
@@ -167,15 +206,36 @@ class EmoRankEngine:
             slices.append((start, len(flat_chunks)))
             item_chunks.append(chunks)
 
-        # Single batched forward pass across all documents
-        raw_states = self.extractor.extract(flat_chunks)
-        preprocessed = apply_background_preprocessor(
-            raw_states, self.bundle.bg_mean, self.bundle.bg_pcs
-        )
-        per_axis_all = score_vectors(preprocessed, self.bundle.axis_vectors, axis_names=axis_names)
+        # Single batched forward pass across all non-empty chunks
+        if flat_chunks:
+            raw_states = self.extractor.extract(flat_chunks)
+            preprocessed = apply_background_preprocessor(
+                raw_states, self.bundle.bg_mean, self.bundle.bg_pcs
+            )
+            per_axis_all = score_vectors(
+                preprocessed, self.bundle.axis_vectors, axis_names=axis_names
+            )
+        else:
+            per_axis_all = {}
 
         results: list[BatchScoreItemResponse] = []
         for item, chunks, (start, end) in zip(request.items, item_chunks, slices):
+            if not chunks:
+                results.append(
+                    BatchScoreItemResponse(
+                        id=item.id,
+                        chunk_count=0,
+                        scores={},
+                        chunks=[] if request.include_chunk_scores else None,
+                        chunk_scores=(
+                            {name: [] for name in axis_names}
+                            if request.include_chunk_scores
+                            else None
+                        ),
+                    )
+                )
+                continue
+
             summaries: dict[str, AxisScoreSummary] = {}
             chunk_scores_out: dict[str, list[float]] | None = (
                 {} if request.include_chunk_scores else None

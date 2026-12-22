@@ -105,8 +105,14 @@ def fit_contrastive_axis(
     neg_vectors: np.ndarray,
     pos_vectors: np.ndarray,
     bg_pcs: np.ndarray | None = None,
+    normalize_pairs: bool = True,
 ) -> np.ndarray:
-    """Fit a unit-normalized contrastive axis vector via difference-in-means on preprocessed states."""
+    """Fit a unit-normalized contrastive axis vector via difference-in-means on preprocessed states.
+
+    When `normalize_pairs=True` (default), each topic-matched pair difference
+    `(pos_i - neg_i)` is projected orthogonal to `bg_pcs` and L2-normalized before
+    averaging so individual outlier pairs cannot dominate the axis direction.
+    """
     neg = np.asarray(neg_vectors, dtype=np.float64)
     pos = np.asarray(pos_vectors, dtype=np.float64)
     if neg.ndim != 2 or pos.ndim != 2 or neg.shape != pos.shape:
@@ -116,7 +122,19 @@ def fit_contrastive_axis(
     if neg.shape[0] == 0:
         raise ValueError("Cannot fit axis from zero contrastive pairs.")
 
-    direction = np.mean(pos - neg, axis=0)
+    diffs = pos - neg
+    if bg_pcs is not None and bg_pcs.size > 0:
+        pcs = np.asarray(bg_pcs, dtype=np.float64)
+        diffs = diffs - (diffs @ pcs.T) @ pcs
+
+    if normalize_pairs:
+        pair_norms = np.linalg.norm(diffs, axis=1, keepdims=True)
+        valid = pair_norms.ravel() >= EPS
+        if not np.any(valid):
+            raise ValueError("Degenerate contrastive axis: all pair differences have near-zero norm.")
+        diffs = diffs[valid] / pair_norms[valid]
+
+    direction = np.mean(diffs, axis=0)
     if bg_pcs is not None and bg_pcs.size > 0:
         pcs = np.asarray(bg_pcs, dtype=np.float64)
         direction = direction - (direction @ pcs.T) @ pcs

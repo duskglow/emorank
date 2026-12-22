@@ -211,7 +211,11 @@ class ScoreRequest(BaseModel):
     )
     strip_quotes: bool = Field(
         default=False,
-        description="When true, strip '>' quoted replies and forwarded email headers before chunking.",
+        description="When true, strip '>' quoted replies, forwarded email headers, and signatures before chunking.",
+    )
+    allow_empty: bool = Field(
+        default=False,
+        description="When true, return chunk_count=0 and scores={} instead of HTTP 422 if no scoreable text remains.",
     )
 
     @model_validator(mode="after")
@@ -220,12 +224,13 @@ class ScoreRequest(BaseModel):
         has_chunks = self.chunks is not None
         if has_text == has_chunks:
             raise ValueError("Provide exactly one of 'text' or 'chunks'.")
-        if has_text and not self.text.strip():  # type: ignore[union-attr]
-            raise ValueError("'text' must not be empty or whitespace-only.")
-        if has_chunks:
-            cleaned = [c.strip() for c in self.chunks if isinstance(c, str) and c.strip()]  # type: ignore[union-attr]
-            if not cleaned:
-                raise ValueError("'chunks' must contain at least one non-empty string.")
+        if not self.allow_empty:
+            if has_text and not self.text.strip():  # type: ignore[union-attr]
+                raise ValueError("'text' must not be empty or whitespace-only.")
+            if has_chunks:
+                cleaned = [c.strip() for c in self.chunks if isinstance(c, str) and c.strip()]  # type: ignore[union-attr]
+                if not cleaned:
+                    raise ValueError("'chunks' must contain at least one non-empty string.")
         return self
 
 
@@ -256,12 +261,6 @@ class BatchScoreItem(BaseModel):
         has_chunks = self.chunks is not None
         if has_text == has_chunks:
             raise ValueError("Each batch item must provide exactly one of 'text' or 'chunks'.")
-        if has_text and not self.text.strip():  # type: ignore[union-attr]
-            raise ValueError("Batch item 'text' must not be empty or whitespace-only.")
-        if has_chunks:
-            cleaned = [c.strip() for c in self.chunks if isinstance(c, str) and c.strip()]  # type: ignore[union-attr]
-            if not cleaned:
-                raise ValueError("Batch item 'chunks' must contain at least one non-empty string.")
         return self
 
 
@@ -285,6 +284,28 @@ class BatchScoreRequest(BaseModel):
         default=False,
         description="Default strip_quotes setting applied to items that do not specify their own.",
     )
+    allow_empty: bool = Field(
+        default=False,
+        description=(
+            "When true, empty/whitespace/quote-only items return chunk_count=0 and scores={} "
+            "instead of failing the entire batch with HTTP 422."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_batch_items(self) -> BatchScoreRequest:
+        if self.allow_empty:
+            return self
+        for idx, item in enumerate(self.items):
+            if item.text is not None and not item.text.strip():
+                raise ValueError(f"Batch item at index {idx} has empty or whitespace-only 'text'.")
+            if item.chunks is not None:
+                cleaned = [c.strip() for c in item.chunks if isinstance(c, str) and c.strip()]
+                if not cleaned:
+                    raise ValueError(
+                        f"Batch item at index {idx} 'chunks' must contain at least one non-empty string."
+                    )
+        return self
 
 
 class BatchScoreItemResponse(BaseModel):

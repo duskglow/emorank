@@ -78,6 +78,27 @@ def test_fit_contrastive_axis_and_dot_product_scoring() -> None:
     np.testing.assert_allclose(scores["axis_b"], [0.6, 0.0], atol=1e-6)
 
 
+def test_fit_contrastive_axis_unit_normalizes_pair_differences() -> None:
+    # 3 clean pairs pointing along +dim0 (norm ~0.2), plus 1 huge outlier pointing along +dim1 (norm 20.0)
+    neg = np.zeros((4, 4), dtype=np.float32)
+    pos = np.array(
+        [
+            [0.2, 0.0, 0.0, 0.0],
+            [0.2, 0.0, 0.0, 0.0],
+            [0.2, 0.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    v_normed = fit_contrastive_axis(neg, pos, normalize_pairs=True)
+    v_raw = fit_contrastive_axis(neg, pos, normalize_pairs=False)
+    # With per-pair normalization, 3 majority pairs along dim0 dominate over 1 outlier along dim1
+    assert v_normed[0] > v_normed[1]
+    assert np.isclose(v_normed[0] / v_normed[1], 3.0, atol=1e-5)
+    # Without per-pair normalization, the single 20.0 outlier dominates dim1
+    assert v_raw[1] > v_raw[0]
+
+
 def test_aggregate_chunk_scores() -> None:
     scores = np.array([-0.2, 0.1, 0.85, 0.4], dtype=np.float64)
     chunks = ["c0", "c1", "c2", "c3"]

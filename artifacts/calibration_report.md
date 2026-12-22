@@ -8,26 +8,26 @@
 - **Calibration Version:** `v1`
 - **Neutral Background Sentences:** `54`
 - **Stripped Background PCs (`K`):** `2` (PC1=14.08%, PC2=8.96%)
-- **Calibrated At (UTC):** `2026-12-22T19:59:49+00:00`
+- **Calibrated At (UTC):** `2026-12-22T20:51:07+00:00`
 
 ## Axis Validation Metrics
 
 | Axis | Polarity (`-` ↔ `+`) | Pairs (Train / Held) | Held-Out ROC-AUC | Pair Acc | 5-Fold CV AUC | Held-Out Gap (`+` − `-`) | Random Unit Control AUC |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `frustration` | cooperative / warm / appreciative ↔ frustrated / curt / annoyed | 26 / 12 | **1.0000** | 100.0% | 1.0000 ± 0.0000 | +0.5992 (-0.387 → +0.212) | 0.5061 ± 0.2544 |
-| `refusal` | approval / agreement / happy to help ↔ refusal / rejection / cannot accommodate | 26 / 12 | **1.0000** | 100.0% | 1.0000 ± 0.0000 | +0.4930 (-0.181 → +0.312) | 0.4948 ± 0.2041 |
-| `urgency` | casual FYI / no rush ↔ urgent / deadline-critical / escalating | 26 / 12 | **1.0000** | 100.0% | 1.0000 ± 0.0000 | +0.6029 (-0.215 → +0.388) | 0.5083 ± 0.2372 |
+| `frustration` | cooperative / warm / appreciative ↔ frustrated / curt / annoyed | 26 / 12 | **1.0000** | 100.0% | 1.0000 ± 0.0000 | +0.5994 (-0.385 → +0.215) | 0.5061 ± 0.2544 |
+| `refusal` | approval / agreement / happy to help ↔ refusal / rejection / cannot accommodate | 26 / 12 | **1.0000** | 100.0% | 1.0000 ± 0.0000 | +0.4935 (-0.173 → +0.321) | 0.4948 ± 0.2041 |
+| `urgency` | casual FYI / no rush ↔ urgent / deadline-critical / escalating | 26 / 12 | **1.0000** | 100.0% | 1.0000 ± 0.0000 | +0.6009 (-0.215 → +0.386) | 0.5083 ± 0.2372 |
 
 ## Pairwise Axis Cosine Similarity (Orthogonality Check)
 
 | Axis | `frustration` | `refusal` | `urgency` |
 | :--- | :---: | :---: | :---: |
-| `frustration` | +1.0000 | +0.4827 | +0.0469 |
-| `refusal` | +0.4827 | +1.0000 | +0.2239 |
-| `urgency` | +0.0469 | +0.2239 | +1.0000 |
+| `frustration` | +1.0000 | +0.4828 | +0.0453 |
+| `refusal` | +0.4828 | +1.0000 | +0.2282 |
+| `urgency` | +0.0453 | +0.2282 | +1.0000 |
 
-- **Max off-diagonal |cosine|:** `0.4827`
-- **Mean off-diagonal |cosine|:** `0.2512`
+- **Max off-diagonal |cosine|:** `0.4828`
+- **Mean off-diagonal |cosine|:** `0.2521`
 
 ## Methodology Notes
 

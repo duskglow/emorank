@@ -11,6 +11,10 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+class _LayerCaptureDone(Exception):
+    """Internal sentinel raised by the forward hook to early-exit right after target layer."""
+
+
 @runtime_checkable
 class HiddenStateExtractor(Protocol):
     """Protocol for extracting raw middle-layer hidden states from text chunks."""
@@ -88,13 +92,23 @@ def _get_transformer_layers(model):
     )
 
 
+def _prune_unused_model_parts(model, layer_idx: int) -> None:
+    """Drop transformer layers above `layer_idx` (and untied lm_head) to reduce memory footprint."""
+    import torch.nn as nn
+
+    layers = _get_transformer_layers(model)
+    if isinstance(layers, nn.ModuleList) and len(layers) > layer_idx + 1:
+        del layers[layer_idx + 1 :]
+
+
 class TransformerHiddenStateExtractor:
     """Extracts last non-padding token hidden states from a middle transformer layer.
 
-    Uses a single forward hook on `model.model.layers[layer_idx]` under
-    `torch.inference_mode()` with right-padding so batched outputs match single-item
-    outputs deterministically. Attempts local-cache loading first so cached models
-    require zero external network calls.
+    Registers a single forward hook on `model.model.layers[layer_idx]` under
+    `torch.inference_mode()` that captures the layer output and immediately
+    early-exits (skipping upper layers, final norm, and the lm_head projection).
+    Uses right-padding + length-sorted micro-batching so batched outputs remain
+    bit-identical to single-item outputs while minimizing padding overhead.
     """
 
     def __init__(
@@ -139,8 +153,6 @@ class TransformerHiddenStateExtractor:
             dtype=self._dtype,
             local_files_only=local_files_only,
         )
-        self._model.to(self._device)
-        self._model.eval()
 
         layers = _get_transformer_layers(self._model)
         num_layers = len(layers)
@@ -153,10 +165,15 @@ class TransformerHiddenStateExtractor:
         self._layer_idx = resolved_layer
         self._hidden_size = int(self._model.config.hidden_size)
 
-        target_layer = layers[self._layer_idx]
+        # Prune layers above target layer before moving to device to save RAM/VRAM
+        _prune_unused_model_parts(self._model, self._layer_idx)
+        self._model.to(self._device)
+        self._model.eval()
+
+        target_layer = _get_transformer_layers(self._model)[self._layer_idx]
         self._hook_handle = target_layer.register_forward_hook(self._forward_hook)
         logger.info(
-            "Loaded %s on %s (dtype=%s, layer=%d/%d, hidden_size=%d)",
+            "Loaded %s on %s (dtype=%s, layer=%d/%d, early_exit=True, hidden_size=%d)",
             self._model_id,
             self._device_str,
             self._dtype,
@@ -200,6 +217,8 @@ class TransformerHiddenStateExtractor:
     def _forward_hook(self, _module, _inputs, output) -> None:
         hs = output[0] if isinstance(output, tuple) else output
         self._captured = hs.detach()
+        # Early-exit immediately: skip layers > layer_idx, final norm, and lm_head
+        raise _LayerCaptureDone()
 
     @property
     def model_id(self) -> str:
@@ -218,16 +237,30 @@ class TransformerHiddenStateExtractor:
         return self._device_str
 
     def extract(self, texts: list[str]) -> np.ndarray:
-        """Extract last non-padding token hidden states at `layer_idx` for a list of strings."""
+        """Extract last non-padding token hidden states at `layer_idx` for a list of strings.
+
+        Sorts inputs by character length before micro-batching to minimize padding waste,
+        then restores the original caller order. Because causal attention with right-padding
+        is batch-invariant, outputs remain deterministic and bit-identical.
+        """
         import torch
 
-        if not texts:
+        n = len(texts)
+        if n == 0:
             return np.zeros((0, self._hidden_size), dtype=np.float32)
+
+        # Stable sort by text length to group similarly-sized chunks into each micro-batch
+        if n > self._batch_size:
+            order = sorted(range(n), key=lambda idx: len(texts[idx]))
+            sorted_texts = [texts[idx] for idx in order]
+        else:
+            order = None
+            sorted_texts = texts
 
         outputs: list[np.ndarray] = []
         with self._lock, torch.inference_mode():
-            for start in range(0, len(texts), self._batch_size):
-                batch_texts = texts[start : start + self._batch_size]
+            for start in range(0, n, self._batch_size):
+                batch_texts = sorted_texts[start : start + self._batch_size]
                 encoded = self._tokenizer(
                     batch_texts,
                     return_tensors="pt",
@@ -239,11 +272,15 @@ class TransformerHiddenStateExtractor:
                 attention_mask = encoded["attention_mask"].to(self._device)
 
                 self._captured = None
-                _ = self._model(
-                    input_ids=input_ids,
-                    attention_mask=attention_mask,
-                    use_cache=False,
-                )
+                try:
+                    _ = self._model(
+                        input_ids=input_ids,
+                        attention_mask=attention_mask,
+                        use_cache=False,
+                    )
+                except _LayerCaptureDone:
+                    pass
+
                 if self._captured is None:
                     raise RuntimeError(
                         f"Forward hook on layer {self._layer_idx} did not capture any activations."
@@ -257,7 +294,14 @@ class TransformerHiddenStateExtractor:
                 outputs.append(last_hidden.to(dtype=torch.float32).cpu().numpy())
                 self._captured = None
 
-        return np.concatenate(outputs, axis=0).astype(np.float32, copy=False)
+        stacked = np.concatenate(outputs, axis=0).astype(np.float32, copy=False)
+        if order is None:
+            return stacked
+
+        restored = np.empty_like(stacked)
+        for sorted_pos, orig_idx in enumerate(order):
+            restored[orig_idx] = stacked[sorted_pos]
+        return restored
 
     def close(self) -> None:
         if self._hook_handle is not None:

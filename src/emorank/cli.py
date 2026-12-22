@@ -167,6 +167,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         dtype=args.dtype,
         batch_size=args.batch_size,
         max_length=args.max_length,
+        max_chunks_per_item=args.max_chunks_per_item,
         local_files_only=args.local_files_only,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
@@ -233,6 +234,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve_parser.add_argument("--batch-size", type=int, default=16, help="Inference batch size.")
     serve_parser.add_argument("--max-length", type=int, default=512, help="Max sequence length.")
+    serve_parser.add_argument(
+        "--max-chunks-per-item",
+        type=int,
+        default=64,
+        help="Maximum chunks scored per document/item (0 disables cap; default: 64).",
+    )
     serve_parser.add_argument(
         "--local-files-only",
         action="store_true",

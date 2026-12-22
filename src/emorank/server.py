@@ -10,7 +10,12 @@ from fastapi import FastAPI, HTTPException
 
 from emorank import __version__
 from emorank.bundle import find_default_bundle, load_bundle
-from emorank.engine import EmoRankEngine, EmptyInputError, UnknownAxisError
+from emorank.engine import (
+    DEFAULT_MAX_CHUNKS_PER_ITEM,
+    EmoRankEngine,
+    EmptyInputError,
+    UnknownAxisError,
+)
 from emorank.extractor import TransformerHiddenStateExtractor
 from emorank.types import (
     AxesListResponse,
@@ -38,6 +43,7 @@ def create_app(
     dtype: str | None = None,
     batch_size: int | None = None,
     max_length: int | None = None,
+    max_chunks_per_item: int | None = None,
     local_files_only: bool | None = None,
 ) -> FastAPI:
     """Create a FastAPI EmoRank application.
@@ -82,7 +88,16 @@ def create_app(
                 else _env_bool("EMORANK_LOCAL_FILES_ONLY", default=False)
             ),
         )
-        app.state.engine = EmoRankEngine(bundle=bundle, extractor=extractor)
+        resolved_max_chunks = (
+            max_chunks_per_item
+            if max_chunks_per_item is not None
+            else int(os.environ.get("EMORANK_MAX_CHUNKS_PER_ITEM", str(DEFAULT_MAX_CHUNKS_PER_ITEM)))
+        )
+        app.state.engine = EmoRankEngine(
+            bundle=bundle,
+            extractor=extractor,
+            max_chunks_per_item=resolved_max_chunks,
+        )
         try:
             yield
         finally:
@@ -106,11 +121,11 @@ def create_app(
         return eng
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
-    def get_health() -> HealthResponse:
+    async def get_health() -> HealthResponse:
         return _get_engine().health()
 
     @app.get("/axes", response_model=AxesListResponse, tags=["axes"])
-    def get_axes() -> AxesListResponse:
+    async def get_axes() -> AxesListResponse:
         return _get_engine().list_axes()
 
     @app.post(

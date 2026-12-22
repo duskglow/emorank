@@ -1,4 +1,4 @@
-"""Deterministic text chunking and email quote/forward stripping utilities."""
+"""Deterministic text chunking and email quote/forward/signature stripping utilities."""
 
 from __future__ import annotations
 
@@ -22,6 +22,25 @@ _EMAIL_HEADER_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Email signature delimiters: RFC 3676 "-- ", "--", horizontal rules "___", "----", and mobile footers
+_SIGNATURE_DELIM_RE = re.compile(
+    r"^\s*(?:--+|__+|—{2,})\s*$",
+)
+_MOBILE_SIGNATURE_RE = re.compile(
+    r"^\s*(?:Sent from my\s+.+|Sent from\s+(?:Mail|Yahoo Mail|Proton\s*Mail|Outlook)\b.*|Get Outlook for\s+.+)\s*$",
+    re.IGNORECASE,
+)
+
+# Bare greetings ("Hi Jordan,", "Dear Team,") and bare sign-offs ("Best, Morgan", "Kind regards, Leasing Office")
+_BARE_GREETING_RE = re.compile(
+    r"^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b[^.!?]{0,60},?\s*$",
+    re.IGNORECASE,
+)
+_BARE_SIGNOFF_RE = re.compile(
+    r"^(?:(?:best|kind|warm|many|sincere)\s+regards|best\s+wishes|best|regards|sincerely|cheers|respectfully|cordially|warmly|yours\s+(?:truly|sincerely)|thanks\s+again|thank\s+you|thanks|thx)\s*,?\s*(?:[^.!?]{0,60})?\s*$",
+    re.IGNORECASE,
+)
+
 # Common abbreviations that should not trigger a sentence split
 _ABBREVIATIONS = {
     "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "fig",
@@ -36,7 +55,7 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])")
 
 
 def strip_email_quotes(text: str) -> str:
-    """Remove '>' quoted reply lines, 'On ... wrote:' attributions, and forwarded blocks."""
+    """Remove '>' quoted reply lines, 'On ... wrote:' attributions, forwarded blocks, and signatures."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
 
@@ -50,6 +69,10 @@ def strip_email_quotes(text: str) -> str:
 
         # Drop forwarded message blocks completely (banner + everything after it)
         if _FORWARD_BANNER_RE.match(stripped):
+            break
+
+        # Drop email signatures (RFC 3676 '-- ', horizontal rules '___'/'----', mobile footers)
+        if _SIGNATURE_DELIM_RE.match(stripped) or _MOBILE_SIGNATURE_RE.match(stripped):
             break
 
         # Drop '>' quoted lines (including nested '>>', '> >')
@@ -90,6 +113,19 @@ def strip_email_quotes(text: str) -> str:
     result = "\n".join(cleaned)
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result.strip()
+
+
+def _is_bare_greeting_or_signoff(chunk: str, min_words: int = 4) -> bool:
+    """Return True for short non-substantive chunks (< min_words) or bare greetings/sign-offs."""
+    words = chunk.split()
+    word_count = len(words)
+    if word_count < min_words:
+        return True
+    # Catch 4-6 word bare greetings/sign-offs like "Kind regards, Leasing Office"
+    if word_count <= 6 and not any(p in chunk for p in (".", "!", "?")):
+        if _BARE_GREETING_RE.match(chunk) or _BARE_SIGNOFF_RE.match(chunk):
+            return True
+    return False
 
 
 def _ends_with_abbreviation(segment: str) -> bool:
@@ -165,16 +201,22 @@ def split_into_chunks(
     text: str,
     strip_quotes: bool = False,
     max_chars: int = 400,
+    filter_short_chunks: bool = True,
+    min_words: int = 4,
 ) -> list[str]:
     """Split raw text into paragraph/sentence chunks ready for axis projection.
 
     Args:
         text: Input document text.
-        strip_quotes: If True, strip '>' quoted replies and forwarded email blocks first.
+        strip_quotes: If True, strip '>' quoted replies, forwarded blocks, and signatures first.
         max_chars: Soft maximum character length per chunk for very long unpunctuated spans.
+        filter_short_chunks: If True, drop chunks with fewer than `min_words` words and bare
+            greetings/sign-offs whenever at least one substantive chunk exists (falls back to
+            all chunks for tiny messages like "Thanks!").
+        min_words: Minimum word count threshold when `filter_short_chunks` is enabled.
 
     Returns:
-        Non-empty list of cleaned chunk strings (empty list if nothing remains after stripping).
+        List of cleaned chunk strings (empty list if nothing remains after stripping).
     """
     processed = strip_email_quotes(text) if strip_quotes else text.replace("\r\n", "\n").replace("\r", "\n")
     processed = processed.strip()
@@ -189,5 +231,10 @@ def split_into_chunks(
                 cleaned = piece.strip()
                 if cleaned and any(ch.isalnum() for ch in cleaned):
                     chunks.append(cleaned)
+
+    if filter_short_chunks and chunks:
+        substantive = [c for c in chunks if not _is_bare_greeting_or_signoff(c, min_words=min_words)]
+        if substantive:
+            return substantive
 
     return chunks
