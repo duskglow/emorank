@@ -274,6 +274,12 @@ pytest -v
 | `EMORANK_MAX_CHUNKS_PER_ITEM` | `64` | Per-document chunk cap (`0` disables cap) |
 | `EMORANK_LOCAL_FILES_ONLY` | `false` | Require local cache only (`true`/`1` disables Hub network calls) |
 
+## Contributing & Policies
+
+- [Contributing Guide](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [AI Use Policy](AI_POLICY.md)
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
