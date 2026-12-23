@@ -78,10 +78,14 @@ def create_app(
         extractor = TransformerHiddenStateExtractor(
             model_id=bundle.model_id,
             layer_idx=bundle.layer,
-            device=device or os.environ.get("EMORANK_DEVICE", "auto"),
-            dtype=dtype or os.environ.get("EMORANK_DTYPE", "float32"),
-            batch_size=batch_size or int(os.environ.get("EMORANK_BATCH_SIZE", "16")),
-            max_length=max_length or int(os.environ.get("EMORANK_MAX_LENGTH", "512")),
+            device=device if device is not None else os.environ.get("EMORANK_DEVICE", "auto"),
+            dtype=dtype if dtype is not None else os.environ.get("EMORANK_DTYPE", "float32"),
+            batch_size=(
+                batch_size if batch_size is not None else int(os.environ.get("EMORANK_BATCH_SIZE", "16"))
+            ),
+            max_length=(
+                max_length if max_length is not None else int(os.environ.get("EMORANK_MAX_LENGTH", "512"))
+            ),
             local_files_only=(
                 local_files_only
                 if local_files_only is not None

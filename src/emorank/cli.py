@@ -222,23 +222,37 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument(
         "--artifacts-dir",
         type=Path,
-        default=Path("artifacts"),
-        help="Directory searched for default bundle when --bundle is omitted (default: artifacts).",
+        default=None,
+        help="Directory searched for default bundle when --bundle is omitted (default: EMORANK_ARTIFACTS_DIR or artifacts).",
     )
-    serve_parser.add_argument("--device", default="auto", help="PyTorch device (default: auto).")
+    serve_parser.add_argument(
+        "--device",
+        default=None,
+        help="PyTorch device (default: EMORANK_DEVICE or auto).",
+    )
     serve_parser.add_argument(
         "--dtype",
-        default="float32",
+        default=None,
         choices=["float32", "float16", "bfloat16", "auto"],
-        help="Model weights dtype (default: float32).",
+        help="Model weights dtype (default: EMORANK_DTYPE or float32).",
     )
-    serve_parser.add_argument("--batch-size", type=int, default=16, help="Inference batch size.")
-    serve_parser.add_argument("--max-length", type=int, default=512, help="Max sequence length.")
+    serve_parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=None,
+        help="Inference batch size (default: EMORANK_BATCH_SIZE or 16).",
+    )
+    serve_parser.add_argument(
+        "--max-length",
+        type=int,
+        default=None,
+        help="Max sequence length (default: EMORANK_MAX_LENGTH or 512).",
+    )
     serve_parser.add_argument(
         "--max-chunks-per-item",
         type=int,
-        default=64,
-        help="Maximum chunks scored per document/item (0 disables cap; default: 64).",
+        default=None,
+        help="Maximum chunks scored per document/item (0 disables cap; default: EMORANK_MAX_CHUNKS_PER_ITEM or 64).",
     )
     serve_parser.add_argument(
         "--local-files-only",
