@@ -243,6 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument(
         "--local-files-only",
         action="store_true",
+        default=None,
         help="Require cached local model files only (never contact network).",
     )
     serve_parser.add_argument(
